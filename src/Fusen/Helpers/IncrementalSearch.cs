@@ -111,21 +111,20 @@ namespace Fusen.Helpers
             }
         }
 
-        /// <summary>検索文字列に1文字追加する。</summary>
-        public void AppendChar(string text)
+        /// <summary>
+        /// 検索文字列を入力欄の内容に置き換える。
+        /// 末尾に足しただけなら現在の一致箇所から探し続け（Emacs と同じ）、
+        /// それ以外（削った・途中を書き換えた）なら検索を始めた位置から探し直す。
+        /// </summary>
+        public void SetQuery(string query)
         {
-            if (!_active || string.IsNullOrEmpty(text)) return;
+            if (!_active) return;
 
-            _query += text;
-            Search(fromIndex: _matchIndex >= 0 ? _matchIndex : CurrentCaretIndex(), _forward);
-        }
+            query ??= string.Empty;
+            if (query == _query) return;
 
-        /// <summary>検索文字列の末尾を1文字削る。空になったら一致表示を消す。</summary>
-        public void Backspace()
-        {
-            if (!_active || _query.Length == 0) return;
-
-            _query = _query.Substring(0, _query.Length - 1);
+            bool extended = query.StartsWith(_query, StringComparison.Ordinal);
+            _query = query;
 
             if (_query.Length == 0)
             {
@@ -139,7 +138,14 @@ namespace Fusen.Helpers
                 return;
             }
 
-            Search(fromIndex: _origin != null ? IndexOfPointer(_origin) : 0, _forward);
+            if (extended)
+            {
+                Search(ContinueFrom(), _forward);
+            }
+            else
+            {
+                Search(fromIndex: _origin != null ? IndexOfPointer(_origin) : 0, _forward);
+            }
         }
 
         /// <summary>次（前）の候補へ進む。</summary>
@@ -176,7 +182,7 @@ namespace Fusen.Helpers
             if (!IsWordChar(text[i]))
             {
                 _query += text[i];
-                Search(_matchIndex >= 0 ? _matchIndex : CurrentCaretIndex(), _forward);
+                Search(ContinueFrom(), _forward);
                 return;
             }
 
@@ -190,7 +196,7 @@ namespace Fusen.Helpers
             if (sb.Length == 0) return;
 
             _query += sb.ToString();
-            Search(_matchIndex >= 0 ? _matchIndex : CurrentCaretIndex(), _forward);
+            Search(ContinueFrom(), _forward);
         }
 
         /// <summary>任意の文字列を検索文字列に足す（Ctrl+Y でキルバッファを取り込む用）。</summary>
@@ -199,10 +205,21 @@ namespace Fusen.Helpers
             if (!_active || string.IsNullOrEmpty(text)) return;
 
             _query += text;
-            Search(_matchIndex >= 0 ? _matchIndex : CurrentCaretIndex(), _forward);
+            Search(ContinueFrom(), _forward);
         }
 
         // ==================== 検索本体 ====================
+
+        /// <summary>
+        /// 検索文字列を伸ばしたときに探し始める位置。現在の一致箇所がまだ一致するならそこに留まる。
+        /// 後方検索は「この位置より前」を探すので、一致箇所の末尾（伸ばした後の長さぶん先）から探す。
+        /// 一致箇所の先頭から探すと、その一致自体を飛ばしてさらに前の候補へ移ってしまう。
+        /// </summary>
+        private int ContinueFrom()
+        {
+            if (_matchIndex < 0) return CurrentCaretIndex();
+            return _forward ? _matchIndex : _matchIndex + _query.Length;
+        }
 
         private void Search(int fromIndex, bool forward)
         {

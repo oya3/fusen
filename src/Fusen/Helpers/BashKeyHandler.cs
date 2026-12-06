@@ -44,17 +44,16 @@ namespace Fusen.Helpers
             _search = new IncrementalSearch(_rtb);
         }
 
-        /// <summary>検索中に入力された文字を検索文字列へ追加する。NoteWindow の PreviewTextInput から呼ぶ。</summary>
-        public bool HandleTextInput(string text)
+        /// <summary>
+        /// 検索バーの入力欄の内容を検索文字列にする。NoteWindow の入力欄の TextChanged から呼ぶ。
+        /// 文字入力・Backspace・IME の確定はすべて入力欄が受け、ここへ文字列として届く。
+        /// </summary>
+        public void SetSearchQuery(string query)
         {
-            if (!_search.IsActive || string.IsNullOrEmpty(text)) return false;
+            if (!_search.IsActive) return;
 
-            // 制御文字は検索文字列に入れない
-            if (text.Length == 1 && char.IsControl(text[0])) return true;
-
-            _search.AppendChar(text);
+            _search.SetQuery(query);
             NotifySearchState();
-            return true;
         }
 
         /// <summary>検索を打ち切る（フォーカスを失ったときや折りたたみ時に呼ぶ）。</summary>
@@ -83,13 +82,6 @@ namespace Fusen.Helpers
             if (key == Key.Return || key == Key.Enter)
             {
                 _search.Accept();
-                NotifySearchState();
-                return true;
-            }
-
-            if (key == Key.Back)
-            {
-                _search.Backspace();
                 NotifySearchState();
                 return true;
             }
@@ -130,6 +122,20 @@ namespace Fusen.Helpers
                 return false;
             }
 
+            // Ctrl+Space は日本語 / 英語の切り替えに割り当てている環境があるため、検索を続ける。
+            // 切り替え自体は IME がキー配送の前に済ませているので、ここで握りつぶしても妨げない。
+            if (ctrl && key == Key.Space)
+            {
+                return true;
+            }
+
+            // IME が処理したキー（変換中の入力・IME の切り替え）と、IME 操作専用のキーは検索を続ける。
+            // ImeProcessed は Ctrl を押したままでも届くため、下の「Ctrl 併用で確定」より先に判定する。
+            if (IsImeKey(key))
+            {
+                return false;
+            }
+
             // それ以外の操作キーは検索を確定してから、通常の処理へ渡す
             if (ctrl || alt || key is Key.Left or Key.Right or Key.Up or Key.Down
                              or Key.Home or Key.End or Key.PageUp or Key.PageDown)
@@ -139,9 +145,19 @@ namespace Fusen.Helpers
                 return false;
             }
 
-            // 通常の文字入力は PreviewTextInput 側で検索文字列に足すため、ここでは何もしない
+            // 文字入力・Backspace は検索バーの入力欄がそのまま受け、TextChanged から SetSearchQuery に届く
             return false;
         }
+
+        /// <summary>IME が処理したキー、または IME の操作専用キー（半角/全角・変換・無変換・かな等）か。</summary>
+        private static bool IsImeKey(Key key) => key is Key.ImeProcessed
+            or Key.ImeConvert or Key.ImeNonConvert or Key.ImeAccept or Key.ImeModeChange
+            or Key.KanjiMode or Key.KanaMode or Key.JunjaMode or Key.FinalMode
+            or Key.DbeAlphanumeric or Key.DbeKatakana or Key.DbeHiragana
+            or Key.DbeSbcsChar or Key.DbeDbcsChar or Key.DbeRoman or Key.DbeNoRoman
+            or Key.DbeEnterWordRegisterMode or Key.DbeEnterImeConfigureMode
+            or Key.DbeFlushString or Key.DbeCodeInput or Key.DbeNoCodeInput
+            or Key.DbeDetermineString or Key.DbeEnterDialogConversionMode;
 
         /// <summary>
         /// キー入力を処理する。処理した場合は true を返し、呼び出し側で e.Handled = true とする。

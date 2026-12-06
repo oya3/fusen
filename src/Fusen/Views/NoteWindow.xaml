@@ -188,7 +188,6 @@
                                  SpellCheck.IsEnabled="False"
                                  TextChanged="NoteRichTextBox_TextChanged"
                                  PreviewKeyDown="NoteRichTextBox_PreviewKeyDown"
-                                 PreviewTextInput="NoteRichTextBox_PreviewTextInput"
                                  LostKeyboardFocus="NoteRichTextBox_LostKeyboardFocus"
                                  ContextMenuOpening="NoteRichTextBox_ContextMenuOpening">
                         <!-- 右クリックメニュー。RichTextBox 側に持たせるのは、文書内の Image に
@@ -239,16 +238,24 @@
                 </Grid>
 
                 <!-- 3. インクリメンタル検索バー（Ctrl+S / Ctrl+R 中のみ表示） -->
+                <!-- 検索バーは独立したフォーカス範囲にする。同じ範囲のままだと、入力欄へフォーカスを移したときに
+                     本文が論理フォーカスも失い、一致箇所の選択が描かれなくなるため（§2.3）。 -->
                 <Border x:Name="SearchBar" Grid.Row="2" Visibility="Collapsed"
-                        CornerRadius="0,0,7,7" Padding="10,5">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="SearchLabelTextBlock" Text="I-search:" FontSize="11"
+                        CornerRadius="0,0,7,7" Padding="10,5" FocusManager.IsFocusScope="True">
+                    <DockPanel LastChildFill="True">
+                        <TextBlock x:Name="SearchLabelTextBlock" DockPanel.Dock="Left" Text="I-search:" FontSize="11"
                                    FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBlock x:Name="SearchQueryTextBlock" FontSize="11.5" Margin="6,0,0,0"
-                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="SearchStatusTextBlock" FontSize="10" Margin="8,0,0,0"
+                        <TextBlock x:Name="SearchStatusTextBlock" DockPanel.Dock="Right" FontSize="10" Margin="8,0,0,0"
                                    VerticalAlignment="Center" Foreground="#D32F2F" />
-                    </StackPanel>
+                        <!-- 検索文字列の入力欄。検索中はここへフォーカスを移し、IME の変換もここで行う。
+                             本文で受けると、変換中の文字を IME が本文へ直接書き込んでしまうため（§2.3）。 -->
+                        <TextBox x:Name="SearchQueryTextBox" FontSize="11.5" Margin="4,0,0,0"
+                                 VerticalAlignment="Center" BorderThickness="0" Background="Transparent"
+                                 Padding="0" AcceptsReturn="False" AcceptsTab="False"
+                                 PreviewKeyDown="SearchQueryTextBox_PreviewKeyDown"
+                                 TextChanged="SearchQueryTextBox_TextChanged"
+                                 LostKeyboardFocus="SearchQueryTextBox_LostKeyboardFocus" />
+                    </DockPanel>
                 </Border>
             </Grid>
         </Border>

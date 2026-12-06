@@ -763,21 +763,15 @@ namespace Fusen.Views
         }
 
         /// <summary>
-        /// インクリメンタル検索中は、入力された文字を本文ではなく検索文字列へ送る。
-        /// PreviewKeyDown ではなくここで受けるのは、記号・かなや IME の確定文字を正しく取るため。
+        /// フォーカスが外れたら検索は確定して終了する。
+        /// ただし検索を始めたときに検索バーの入力欄へ移すのは、検索の一部なので終了させない。
         /// </summary>
-        private void NoteRichTextBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
-        {
-            if (_bashKeys != null && _bashKeys.HandleTextInput(e.Text))
-            {
-                e.Handled = true;
-            }
-        }
-
-        /// <summary>フォーカスが外れたら検索は確定して終了する。</summary>
         private void NoteRichTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
-            _bashKeys?.EndSearch();
+            if (!ReferenceEquals(e.NewFocus, SearchQueryTextBox))
+            {
+                _bashKeys?.EndSearch();
+            }
 
             // 待ち時間の途中で編集を離れた分を取りこぼさない
             SyncImagePreviews();
@@ -853,22 +847,45 @@ namespace Fusen.Views
             NoteManager.Instance.DeleteImageIfUnreferenced(markdownPath);
         }
 
-        /// <summary>検索バーの表示を現在の検索状態に合わせる。</summary>
+        /// <summary>
+        /// 検索バーの表示を現在の検索状態に合わせる。
+        ///
+        /// 検索中はキーボードフォーカスを検索バーの入力欄へ移す。本文にフォーカスを残したままだと、
+        /// IME（IMM32 経路）が変換中の文字を本文へ直接書き込み、PreviewTextInput で止める前に
+        /// 本文が書き換わってしまうため。本文側の一致箇所の選択は、フォーカスが無くても
+        /// 見えるように IsInactiveSelectionHighlightEnabled を検索中だけ有効にする。
+        /// これが効くのは本文が論理フォーカスを持ち続けている間だけなので、検索バーは XAML で
+        /// 独立したフォーカス範囲（FocusManager.IsFocusScope）にしてある。
+        /// </summary>
         private void UpdateSearchBar(SearchDisplayState state)
         {
             if (!state.IsActive)
             {
+                bool hadFocus = ReferenceEquals(Keyboard.FocusedElement, SearchQueryTextBox);
+
                 SearchBar.Visibility = Visibility.Collapsed;
+                NoteRichTextBox.IsInactiveSelectionHighlightEnabled = false;
+                NoteRichTextBox.Resources.Remove(SystemColors.InactiveSelectionHighlightBrushKey);
+                SetSearchBoxText(string.Empty);
+
+                // Enter / ESC などで終えたときは本文へ戻す。別の場所へフォーカスが移って終えたときは奪わない
+                if (hadFocus)
+                {
+                    NoteRichTextBox.Focus();
+                }
                 return;
             }
 
             var theme = NoteColorTheme.GetTheme(Note.ColorTheme);
             SearchBar.Background = theme.HeaderBrush;
             SearchLabelTextBlock.Foreground = theme.HeaderForegroundBrush;
-            SearchQueryTextBlock.Foreground = theme.HeaderForegroundBrush;
+            SearchQueryTextBox.Foreground = theme.HeaderForegroundBrush;
+            SearchQueryTextBox.CaretBrush = theme.HeaderForegroundBrush;
 
             SearchLabelTextBlock.Text = state.Forward ? "I-search:" : "I-search(逆):";
-            SearchQueryTextBlock.Text = state.Query;
+
+            // Ctrl+W / Ctrl+Y で検索文字列が増えたときは入力欄にも反映する
+            SetSearchBoxText(state.Query);
 
             if (!state.Found)
             {
@@ -884,6 +901,80 @@ namespace Fusen.Views
             }
 
             SearchBar.Visibility = Visibility.Visible;
+            // 非アクティブ時の選択色は既定だと薄い灰色で付箋の地色に埋もれるため、通常の選択色にそろえる
+            NoteRichTextBox.IsInactiveSelectionHighlightEnabled = true;
+            NoteRichTextBox.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = SystemColors.HighlightBrush;
+
+            if (!SearchQueryTextBox.IsKeyboardFocused)
+            {
+                // 表示した直後はまだレイアウトされておらずフォーカスを受けられないことがあるため、後回しにして再試行する
+                if (!SearchQueryTextBox.Focus())
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_bashKeys?.IsSearching == true) SearchQueryTextBox.Focus();
+                    }, System.Windows.Threading.DispatcherPriority.Input);
+                }
+            }
+        }
+
+        /// <summary>入力欄の内容を差し替える。同じなら触らない（IME の変換中やキャレット位置を壊さないため）。</summary>
+        private void SetSearchBoxText(string text)
+        {
+            if (SearchQueryTextBox.Text == text) return;
+
+            SearchQueryTextBox.Text = text;
+            SearchQueryTextBox.CaretIndex = text.Length;
+        }
+
+        /// <summary>入力欄の文字列が変わったら、検索文字列にして探し直す。</summary>
+        private void SearchQueryTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            _bashKeys?.SetSearchQuery(SearchQueryTextBox.Text);
+        }
+
+        /// <summary>
+        /// 検索中のキー操作は本文のときと同じく BashKeyHandler に通す（Ctrl+S / Ctrl+R / Ctrl+G / Enter など）。
+        /// 矢印キーや Ctrl+A などで検索が確定したときは、本文へフォーカスを戻し、そのキーを本文で処理させる。
+        /// </summary>
+        private void SearchQueryTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (_bashKeys == null || !_bashKeys.IsSearching) return;
+
+            if (_bashKeys.HandleKey(e))
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (_bashKeys.IsSearching) return;
+
+            // 検索が確定した。キーを本文へ送り直す（本文の PreviewKeyDown → 既定のキー処理の順）
+            NoteRichTextBox.Focus();
+
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var preview = new KeyEventArgs(e.KeyboardDevice, e.InputSource, e.Timestamp, key)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            };
+            NoteRichTextBox.RaiseEvent(preview);
+
+            if (!preview.Handled)
+            {
+                var keyDown = new KeyEventArgs(e.KeyboardDevice, e.InputSource, e.Timestamp, key)
+                {
+                    RoutedEvent = Keyboard.KeyDownEvent,
+                };
+                NoteRichTextBox.RaiseEvent(keyDown);
+            }
+
+            e.Handled = true;
+        }
+
+        /// <summary>入力欄からフォーカスが外れたら（本文のクリック・別ウィンドウへの切り替えなど）検索を確定して終える。</summary>
+        private void SearchQueryTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            _bashKeys?.EndSearch();
         }
 
         /// <summary>プレビュー内のリンクは既定のブラウザで開く。</summary>
