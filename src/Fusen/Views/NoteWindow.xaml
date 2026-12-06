@@ -127,17 +127,25 @@
                         MouseLeftButtonDown="Header_MouseLeftButtonDown">
                     <Grid Margin="6,0,4,0">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" /> <!-- NEW バッジ -->
                             <ColumnDefinition Width="*" />   <!-- タイトル / ドラッグ領域 -->
                             <ColumnDefinition Width="Auto" /> <!-- ツールボタン群 -->
                         </Grid.ColumnDefinitions>
 
+                        <!-- NEW バッジ（作成から24時間だけ表示。§4.1）。テーマ色に関係なく目立つ固定色にする -->
+                        <Border x:Name="NewBadge" Grid.Column="0" Visibility="Collapsed" Background="#E53935"
+                                CornerRadius="3" Padding="4,1" Margin="0,0,5,0" VerticalAlignment="Center"
+                                ToolTip="作成から24時間以内の付箋">
+                            <TextBlock Text="NEW" FontSize="9.5" FontWeight="Bold" Foreground="White" />
+                        </Border>
+
                         <!-- タイトル（折りたたみ時・展開時ともに1行目テキストを表示） -->
-                        <TextBlock x:Name="TitleTextBlock" Grid.Column="0" Text="新規メモ" FontWeight="SemiBold" FontSize="13"
+                        <TextBlock x:Name="TitleTextBlock" Grid.Column="1" Text="新規メモ" FontWeight="SemiBold" FontSize="13"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"
                                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
 
                         <!-- 操作ツールボタン群 -->
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <!-- 新規作成 ＋ -->
                             <Button Style="{StaticResource HeaderButtonStyle}" ToolTip="新しい付箋を作成 (Alt+N)" Click="BtnNew_Click">
                                 <TextBlock Text="＋" FontSize="14" FontWeight="Bold" Foreground="{Binding ElementName=TitleTextBlock, Path=Foreground}" />

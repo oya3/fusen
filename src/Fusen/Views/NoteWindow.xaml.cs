@@ -50,6 +50,18 @@ namespace Fusen.Views
         /// </summary>
         private const double FoldedWindowHeight = 44;
 
+        /// <summary>作成からこの時間が経つまでは NEW バッジを出し、Alt+Tab の候補にも出す（§4.1）。</summary>
+        private static readonly TimeSpan NewNoteDuration = TimeSpan.FromHours(24);
+
+        /// <summary>
+        /// NEW の期間が終わったかを確かめるタイマー。NEW の間だけ動かす。
+        /// 終了時刻ちょうどに1回だけ鳴らす方式にしないのは、スリープを挟むと DispatcherTimer の
+        /// 経過時間がずれるため。1分ごとに現在時刻と作成日時を比べ直す。
+        /// </summary>
+        private readonly System.Windows.Threading.DispatcherTimer _newNoteTimer;
+
+        private bool IsNewNote => DateTime.Now - Note.CreatedAt < NewNoteDuration;
+
         // Windows API: WM_NCHITTEST 用定数
         private const int WM_NCHITTEST = 0x0084;
         private const int HTLEFT = 10;
@@ -114,6 +126,9 @@ namespace Fusen.Views
 
             _imageSyncTimer = new System.Windows.Threading.DispatcherTimer { Interval = ImageSyncDelay };
             _imageSyncTimer.Tick += (_, _) => SyncImagePreviews();
+
+            _newNoteTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            _newNoteTimer.Tick += (_, _) => UpdateNewNoteState();
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -121,12 +136,55 @@ namespace Fusen.Views
             base.OnSourceInitialized(e);
             var hwnd = new WindowInteropHelper(this).Handle;
 
-            // ShowInTaskbar="False" はタスクバーにしか効かず、Alt+Tab には残るため、
-            // ツールウィンドウにして Alt+Tab の候補からも外す。
-            SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW);
+            // NEW バッジと、Alt+Tab に出すかどうか（WS_EX_TOOLWINDOW）をここで決める。
+            // 表示前に拡張スタイルを決めておけば、Alt+Tab の候補にそのまま反映される。
+            UpdateNewNoteState();
 
             var source = HwndSource.FromHwnd(hwnd);
             source?.AddHook(WndProc);
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            // 動いている DispatcherTimer はウィンドウを掴んだままになるため、閉じたら止める
+            _newNoteTimer.Stop();
+            base.OnClosed(e);
+        }
+
+        /// <summary>
+        /// 作成から24時間以内かどうかで、NEW バッジの表示と Alt+Tab への出し入れを切り替える（§4.1）。
+        /// </summary>
+        private void UpdateNewNoteState()
+        {
+            bool isNew = IsNewNote;
+
+            NewBadge.Visibility = isNew ? Visibility.Visible : Visibility.Collapsed;
+            SetShownInAltTab(isNew);
+
+            if (isNew)
+            {
+                if (!_newNoteTimer.IsEnabled) _newNoteTimer.Start();
+            }
+            else
+            {
+                _newNoteTimer.Stop();
+            }
+        }
+
+        /// <summary>
+        /// Alt+Tab の候補に出すかどうか。出さないときは WS_EX_TOOLWINDOW を付ける。
+        /// ShowInTaskbar="False" はタスクバーにしか効かず、Alt+Tab には残るため。
+        /// </summary>
+        private void SetShownInAltTab(bool shown)
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            int style = GetWindowLong(hwnd, GWL_EXSTYLE);
+            int newStyle = shown ? style & ~WS_EX_TOOLWINDOW : style | WS_EX_TOOLWINDOW;
+            if (newStyle == style) return;
+
+            SetWindowLong(hwnd, GWL_EXSTYLE, newStyle);
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
